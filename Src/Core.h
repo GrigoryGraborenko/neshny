@@ -594,6 +594,7 @@ public:
 
 		try {
 			file.write(data.data(), data.size());
+			file.close();
 		} catch (const std::exception& e) {
 			return false;
 		}

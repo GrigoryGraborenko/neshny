@@ -218,8 +218,9 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 			return VertexInfo(read_vertex_int(str.substr(0, first_slash)), read_vertex_int(str.substr(first_slash + 1, second_slash - first_slash - 1)), read_vertex_int(str.substr(second_slash + 1)));
 		};
 
-		auto read_file = [] (unsigned char* file_data, int file_length, std::function<void(const std::vector<std::string_view>& line_tokens)> callback) {
+		auto read_file = [] (unsigned char* file_data, int file_length, std::function<void(const std::vector<std::string_view>& line_tokens, std::string_view full_line)> callback) {
 			int start_token = 0;
+			int start_line_token = 0;
 			bool comment = false;
 			std::vector<std::string_view> line_tokens;
 			for (int i = 0; i < file_length; i++) {
@@ -234,8 +235,9 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 					start_token = i + 1;
 					if (c == '\n') {
 						if (!line_tokens.empty()) { // flush line
-							callback(line_tokens);
+							callback(line_tokens, std::string_view((char*)(file_data + start_line_token), i - start_line_token));
 						}
+						start_line_token = start_token;
 						comment = false;
 						line_tokens.clear();
 					}
@@ -244,7 +246,7 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 		};
 
 		int material_index = -1;
-		read_file(data, length, [&] (const std::vector<std::string_view>& line_tokens) {
+		read_file(data, length, [&] (const std::vector<std::string_view>& line_tokens, std::string_view full_line) {
 			auto tokens = line_tokens.size();
 			if ((line_tokens[0] == "v") && (tokens >= 4)) {
 				fVec4 pos(read_float(line_tokens[1]), read_float(line_tokens[2]), read_float(line_tokens[3]), 1.0);
@@ -279,18 +281,18 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 					}
 				}
 			} else if ((line_tokens[0] == "mtllib") && (tokens >= 2)) {
-				std::ifstream file(std::format("{}{}", directory, line_tokens[1]), std::ios::in | std::ios::binary);
+				std::ifstream file(std::format("{}{}", directory, full_line.substr(7)), std::ios::in | std::ios::binary);
 				if (file.is_open()) {
 					std::ostringstream data_stream;
 					data_stream << file.rdbuf();
 					std::string sub_file_data = data_stream.str();
 
 					std::string new_material;
-					read_file((unsigned char*)sub_file_data.data(), sub_file_data.length(), [&] (const std::vector<std::string_view>& sub_line_tokens) {
+					read_file((unsigned char*)sub_file_data.data(), sub_file_data.length(), [&] (const std::vector<std::string_view>& sub_line_tokens, std::string_view sub_full_line) {
 						if ((sub_line_tokens[0] == "newmtl") && (sub_line_tokens.size() >= 2)) {
-							new_material = std::string(sub_line_tokens[1]);
+							new_material = std::string(sub_full_line.substr(7));
 						} else if ((sub_line_tokens[0] == "map_Kd") && (sub_line_tokens.size() >= 2)) {
-							materials.push_back({ std::move(new_material), std::format("{}{}", directory, sub_line_tokens[1]) });
+							materials.push_back({ std::move(new_material), std::format("{}{}", directory, sub_full_line.substr(7)) });
 						}
 					});
 				}

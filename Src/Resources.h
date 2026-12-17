@@ -364,13 +364,13 @@ public:
 		fVec3 p_Normal;
 	};
 
-	virtual				~ObjModelFile(void) {}
-	bool				Init(std::string_view path, Params params, std::string& err) { return Load(path, err); }
+	virtual				~ObjModelFile			( void ) {}
+	bool				Init					( std::string_view path, Params params, std::string& err ) { return Load(path, err); }
 
 	virtual uint64_t	GetMemoryEstimate		( void ) const { return 0; }
 	virtual uint64_t	GetGPUMemoryEstimate	( void ) const { return m_GPUSize; };
 
-	virtual bool		FileInit(std::string_view path, unsigned char* data, int length, std::string& err);
+	virtual bool		FileInit				( std::string_view path, unsigned char* data, int length, std::string& err );
 
 	inline const auto	GetRenderBuffer			( void ) const { return m_RenderBuffer; }
 	inline auto			GetTexture				( void ) const { return m_Texture; }
