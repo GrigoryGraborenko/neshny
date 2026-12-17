@@ -356,7 +356,7 @@ protected:
 ////////////////////////////////////////////////////////////////////////////////
 class ObjModelFile : public FileResource {
 public:
-	struct Params {};
+	struct Params { double p_ScaleX; double p_ScaleY; double p_ScaleZ; };
 
 	struct Vertex {
 		fVec4 p_Pos;
@@ -365,19 +365,23 @@ public:
 	};
 
 	virtual				~ObjModelFile			( void ) {}
-	bool				Init					( std::string_view path, Params params, std::string& err ) { return Load(path, err); }
+	bool				Init					( std::string_view path, Params params, std::string& err ) { m_Scale = Vec3(params.p_ScaleX, params.p_ScaleY, params.p_ScaleZ); return Load(path, err); }
 
-	virtual uint64_t	GetMemoryEstimate		( void ) const { return 0; }
+	virtual uint64_t	GetMemoryEstimate		( void ) const { return m_Vertices.size() * sizeof(Vertex) + m_Indices.size() * sizeof(uint32_t); }
 	virtual uint64_t	GetGPUMemoryEstimate	( void ) const { return m_GPUSize; };
 
 	virtual bool		FileInit				( std::string_view path, unsigned char* data, int length, std::string& err );
 
 	inline const auto	GetRenderBuffer			( void ) const { return m_RenderBuffer; }
 	inline auto			GetTexture				( void ) const { return m_Texture; }
+	inline const auto&	GetVertices				( void ) const { return m_Vertices; }
+	inline const auto&	GetIndices				( void ) const { return m_Indices; }
 
 protected:
 
+	Vec3					m_Scale;
 	std::vector<Vertex>		m_Vertices;
+	std::vector<uint32_t>	m_Indices;
 
 	uint64_t				m_GPUSize = 0;
 

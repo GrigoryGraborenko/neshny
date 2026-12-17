@@ -187,6 +187,19 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 #endif
 			return result;
 		};
+		auto read_double = [] (std::string_view str) -> double {
+			double result = 0;
+			if (str.empty()) {
+				return result;
+			}
+#ifdef __EMSCRIPTEN__
+			return std::stod(std::string(str));
+#else
+			std::from_chars(str.data(), str.data() + str.size(), result);
+#endif
+			return result;
+		};
+
 		auto read_vertex_int = [] (std::string_view str) -> int {
 			int result = -1;
 			if (str.empty()) {
@@ -249,7 +262,7 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 		read_file(data, length, [&] (const std::vector<std::string_view>& line_tokens, std::string_view full_line) {
 			auto tokens = line_tokens.size();
 			if ((line_tokens[0] == "v") && (tokens >= 4)) {
-				fVec4 pos(read_float(line_tokens[1]), read_float(line_tokens[2]), read_float(line_tokens[3]), 1.0);
+				fVec4 pos(read_double(line_tokens[1]) * m_Scale.x, read_double(line_tokens[2]) * m_Scale.y, read_double(line_tokens[3]) * m_Scale.z, 1.0);
 				if (tokens >= 5) {
 					pos.w = read_float(line_tokens[4]);
 				}
@@ -355,6 +368,7 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 		}
 	}
 
+	m_Vertices.clear();
 	int v_index = 0;
 	for (auto& vertex_info : vertex_info_set) {
 		vertex_info.second = v_index++;
@@ -373,16 +387,17 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 #elif defined(NESHNY_WEBGPU)
 	m_RenderBuffer = std::make_unique<WebGPURenderBuffer>();
 
-	std::vector<uint32_t> indices;
+	m_Indices.clear();
+	m_Indices.reserve(triangles.size() * 3);
 	for (const auto& triangle : triangles) {
 		for (int i = 0; i < 3; i++) {
 			int index = vertex_info_set.find(triangle.p_Vertices[i])->second;
-			indices.push_back(index);
+			m_Indices.push_back(index);
 		}
 	}
 	int buff_size = (int)m_Vertices.size() * sizeof(Vertex);
 	auto sync_token = Core::Singleton().SyncWithMainThread();
-	m_RenderBuffer->Init({ WGPUVertexFormat_Float32x4, WGPUVertexFormat_Float32x4, WGPUVertexFormat_Float32x3 }, WGPUPrimitiveTopology_TriangleList, (unsigned char*)m_Vertices.data(), buff_size, indices);
+	m_RenderBuffer->Init({ WGPUVertexFormat_Float32x4, WGPUVertexFormat_Float32x4, WGPUVertexFormat_Float32x3 }, WGPUPrimitiveTopology_TriangleList, (unsigned char*)m_Vertices.data(), buff_size, m_Indices);
 	m_GPUSize += buff_size;
 
 #endif
