@@ -167,6 +167,8 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 	std::vector<Triangle> triangles;
 	std::vector<Face> faces; // todo: not used yet
 
+	fVec4 vertex_min;
+	fVec4 vertex_max;
 	std::vector<fVec4> vertex_positions;
 	std::vector<fVec4> vertex_textures;
 	std::vector<fVec3> vertex_normals;
@@ -265,6 +267,13 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 				fVec4 pos(read_double(line_tokens[1]) * m_Scale.x, read_double(line_tokens[2]) * m_Scale.y, read_double(line_tokens[3]) * m_Scale.z, 1.0);
 				if (tokens >= 5) {
 					pos.w = read_float(line_tokens[4]);
+				}
+				if (vertex_positions.empty()) {
+					vertex_min = pos;
+					vertex_max = pos;
+				} else {
+					vertex_min = fVec4::Min(vertex_min, pos);
+					vertex_max = fVec4::Max(vertex_max, pos);
 				}
 				vertex_positions.push_back(pos);
 			} else if ((line_tokens[0] == "vn") && (tokens >= 4)) {
@@ -366,6 +375,12 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 				vertex_textures[tex_ind].w = triangle.p_MaterialIndex;
 			}
 		}
+	}
+
+	fVec4 vertex_offset = (vertex_min + vertex_max) * 0.5f;
+	vertex_offset.w = 0.0;
+	for (fVec4& pos : vertex_positions) {
+		pos -= vertex_offset;
 	}
 
 	m_Vertices.clear();
