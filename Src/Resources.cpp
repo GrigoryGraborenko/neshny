@@ -173,7 +173,12 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 	std::vector<fVec4> vertex_textures;
 	std::vector<fVec3> vertex_normals;
 
-	std::vector<std::pair<std::string, std::string>> materials;
+	struct Material {
+		std::string	p_Name;
+		std::string	p_TexturePath;
+		fVec3		p_Diffuse = fVec3(1.0, 1.0, 1.0);
+	};
+	std::vector<Material> materials;
 	std::map<VertexInfo, int> vertex_info_set;
 	if (path.ends_with(".obj")) {
 
@@ -214,6 +219,16 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 			return result - 1;
 #endif
 		};
+		auto is_whitespace = [] (char c) { return (c == ' ') || (c == '\t') || (c == '\r') || (c == '\n'); };
+		auto get_trimmed = [&is_whitespace] (std::string_view input) -> std::string_view {
+			while (!input.empty() && is_whitespace(input.front())) {
+				input.remove_prefix(1);
+			}
+			while (!input.empty() && is_whitespace(input.back())) {
+				input.remove_suffix(1);
+			}
+			return input;
+		};
 		auto get_vertex = [&read_vertex_int] (std::string_view str) -> VertexInfo {
 			int first_slash = -1;
 			int second_slash = -1;
@@ -233,7 +248,7 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 			return VertexInfo(read_vertex_int(str.substr(0, first_slash)), read_vertex_int(str.substr(first_slash + 1, second_slash - first_slash - 1)), read_vertex_int(str.substr(second_slash + 1)));
 		};
 
-		auto read_file = [] (unsigned char* file_data, int file_length, std::function<void(const std::vector<std::string_view>& line_tokens, std::string_view full_line)> callback) {
+		auto read_file = [&is_whitespace] (unsigned char* file_data, int file_length, std::function<void(const std::vector<std::string_view>& line_tokens, std::string_view full_line)> callback) {
 			int start_token = 0;
 			int start_line_token = 0;
 			bool comment = false;
@@ -242,7 +257,7 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 				unsigned char c = file_data[i];
 				if (c == '#') {
 					comment = true;
-				} else if ((c == ' ') || (c == '\r') || (c == '\t') || (c == '\n')) { // whitespace
+				} else if (is_whitespace(c)) {
 					int token_len = i - start_token;
 					if (token_len && (!comment)) {
 						line_tokens.push_back(std::string_view((char*)(file_data + start_token), token_len));
@@ -303,24 +318,28 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 					}
 				}
 			} else if ((line_tokens[0] == "mtllib") && (tokens >= 2)) {
-				std::ifstream file(std::format("{}{}", directory, full_line.substr(7)), std::ios::in | std::ios::binary);
+				std::ifstream file(std::format("{}{}", directory, get_trimmed(full_line.substr(7))), std::ios::in | std::ios::binary);
 				if (file.is_open()) {
 					std::ostringstream data_stream;
 					data_stream << file.rdbuf();
 					std::string sub_file_data = data_stream.str();
 
-					std::string new_material;
 					read_file((unsigned char*)sub_file_data.data(), sub_file_data.length(), [&] (const std::vector<std::string_view>& sub_line_tokens, std::string_view sub_full_line) {
 						if ((sub_line_tokens[0] == "newmtl") && (sub_line_tokens.size() >= 2)) {
-							new_material = std::string(sub_full_line.substr(7));
-						} else if ((sub_line_tokens[0] == "map_Kd") && (sub_line_tokens.size() >= 2)) {
-							materials.push_back({ std::move(new_material), std::format("{}{}", directory, sub_full_line.substr(7)) });
+							Material mat;
+							mat.p_Name = std::string(get_trimmed(sub_full_line.substr(7)));
+							materials.push_back(std::move(mat));
+						} else if ((sub_line_tokens[0] == "Kd") && (sub_line_tokens.size() >= 4) && (!materials.empty())) {
+							materials.back().p_Diffuse = fVec3(read_float(sub_line_tokens[1]), read_float(sub_line_tokens[2]), read_float(sub_line_tokens[3]));
+						} else if ((sub_line_tokens[0] == "map_Kd") && (sub_line_tokens.size() >= 2) && (!materials.empty())) {
+							materials.back().p_TexturePath = std::format("{}{}", directory, get_trimmed(sub_full_line.substr(7)));
 						}
 					});
 				}
 			} else if ((line_tokens[0] == "usemtl") && (tokens >= 2)) {
+				std::string_view material_name = get_trimmed(full_line.substr(7));
 				for (int i = 0; i < materials.size(); i++) {
-					if (materials[i].first == line_tokens[1]) {
+					if (materials[i].p_Name == material_name) {
 						material_index = i;
 						break;
 					}
@@ -333,33 +352,89 @@ bool ObjModelFile::FileInit(std::string_view path, unsigned char* data, int leng
 	}
 
 #ifdef SDL_h_
-	for (int layer = 0; layer < materials.size(); layer++) {
-		const auto& mat = materials[layer];
-		SDL_Surface* surface = IMG_Load(mat.second.data());
-		if (!surface) {
-			err = std::format("Could not load image at {}", mat.second);
-			return false;
-		}
-		if (surface->format->format != g_CorrectSDLFormat) {
-			SDL_Surface* converted_surface = SDL_ConvertSurfaceFormat(surface, g_CorrectSDLFormat, 0);
-			SDL_FreeSurface(surface);
-			surface = converted_surface;
-		}
+	if (!materials.empty()) {
+		std::vector<SDL_Surface*> surfaces(materials.size(), nullptr);
+
+		int tex_width = 0;
+		int tex_height = 0;
+		auto init_surfaces = [&] () -> bool {
+			for (size_t layer = 0; layer < materials.size(); layer++) {
+				const auto& mat = materials[layer];
+				if (mat.p_TexturePath.empty()) {
+					continue; // no map_Kd, generate a fake texture below
+				}
+				SDL_Surface* surface = IMG_Load(mat.p_TexturePath.data());
+				if (!surface) {
+					err = std::format("Could not load image at {}", mat.p_TexturePath);
+					return false;
+				}
+				if (surface->format->format != g_CorrectSDLFormat) {
+					SDL_Surface* converted_surface = SDL_ConvertSurfaceFormat(surface, g_CorrectSDLFormat, 0);
+					SDL_FreeSurface(surface);
+					surface = converted_surface;
+				}
+				if (!surface) {
+					err = std::format("Could not convert image at {}", mat.p_TexturePath);
+					return false;
+				}
+				if (tex_width == 0) {
+					tex_width = surface->w;
+					tex_height = surface->h;
+				} else if ((surface->w != tex_width) || (surface->h != tex_height)) {
+					err = "Textures are not all the same resolution";
+					SDL_FreeSurface(surface);
+					return false;
+				}
+				surfaces[layer] = surface;
+			}
+
+			if (tex_width == 0) {
+				tex_width = 1;
+				tex_height = 1;
+			}
+
+			auto to_byte = [] (float value) -> Uint8 {
+				return (Uint8)std::clamp(value * 255.0f, 0.0f, 255.0f);
+			};
+			for (size_t layer = 0; layer < materials.size(); layer++) {
+				if (surfaces[layer]) {
+					continue;
+				}
+				const auto& mat = materials[layer];
+				SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, tex_width, tex_height, 32, g_CorrectSDLFormat);
+				if (!surface) {
+					err = "Could not create fake texture";
+					return false;
+				}
+				Uint32 color = SDL_MapRGB(surface->format, to_byte(mat.p_Diffuse.x), to_byte(mat.p_Diffuse.y), to_byte(mat.p_Diffuse.z));
+				SDL_FillRect(surface, nullptr, color);
+				surfaces[layer] = surface;
+			}
+			return true;
+		};
+		bool valid = init_surfaces();
+
 
 #if defined(NESHNY_GL)
 		// todo
 #elif defined(NESHNY_WEBGPU)
-		if (layer == 0) {
+		if (valid) {
 			m_Texture = std::make_unique<WebGPUTexture>();
-			m_Texture->Init2DArray(surface->w, surface->h, materials.size());
-			m_GPUSize = surface->w * surface->h * materials.size() * surface->format->BytesPerPixel;
-		} else if ((m_Texture->GetWidth() != surface->w) || (m_Texture->GetHeight() != surface->h)) {
-			err = "Textures are not all the same resolution";
-			return false;
+			m_Texture->Init2DArray(tex_width, tex_height, (int)materials.size());
+			m_GPUSize = tex_width * tex_height * materials.size() * 4;
+			for (size_t layer = 0; layer < materials.size(); layer++) {
+				SDL_Surface* surface = surfaces[layer];
+				auto sync_token = Core::Singleton().SyncWithMainThread();
+				m_Texture->CopyDataLayer((int)layer, (unsigned char*)surface->pixels, surface->format->BytesPerPixel, surface->pitch);
+			}
 		}
-		auto sync_token = Core::Singleton().SyncWithMainThread();
-		m_Texture->CopyDataLayer(layer, (unsigned char*)surface->pixels, surface->format->BytesPerPixel, surface->pitch);
 #endif
+		for (SDL_Surface*& surface : surfaces) {
+			if (surface) {
+				SDL_FreeSurface(surface);
+				surface = nullptr;
+			}
+		}
 	}
 #endif
 

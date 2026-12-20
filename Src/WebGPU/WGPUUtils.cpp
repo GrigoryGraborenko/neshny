@@ -478,7 +478,7 @@ int WebGPUTexture::GetMipMaps(int width, int height, int mip_maps) {
 		double two_power = log(double(std::min(width, height))) / log(2.0);
 		mip_maps = int(floor(two_power));
 	}
-	return mip_maps;
+	return std::max(mip_maps, 1);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
